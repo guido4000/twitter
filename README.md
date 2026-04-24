@@ -1,6 +1,6 @@
 # X / Twitter Personal Export Tools
 
-Last updated: 2026-04-24
+Last updated: 2026-04-25
 
 This repo has two main use cases:
 
@@ -36,13 +36,19 @@ X_API_KEY=...
 X_API_SECRET=...
 X_ACCESS_TOKEN=...
 X_ACCESS_TOKEN_SECRET=...
+
+XAI_API_KEY=...
 ```
+
+The `.env` loader also accepts `export XAI_API_KEY=...`.
 
 Notes:
 
 - Bookmarks worked best here with OAuth 2.0.
 - Likes currently work reliably with OAuth 1.0a on this app.
 - The app-only bearer token is not used for these private exports.
+- `XAI_API_KEY` is only needed for the optional Grok / xAI likes analysis.
+- xAI/Grok credits are separate from X API credits. A valid `XAI_API_KEY` still fails if the xAI team has no credits or license.
 
 ### 3. Know the X API limits
 
@@ -98,8 +104,9 @@ uv run python scripts/extract_dr_sites.py --ocr-images
 ### What this workflow does
 
 1. Download your recent liked posts
-2. Build a structured profile from them
-3. Build a richer persona layer from that profile
+2. Build a deterministic structured profile from them
+3. Build a deterministic richer persona layer from that profile
+4. Optionally run a Grok / xAI prompt pipeline for LLM-based clustering and synthesis
 
 ### Recommended starting command
 
@@ -119,6 +126,21 @@ Then build the persona:
 
 ```bash
 uv run python scripts/persona_likes.py
+```
+
+Optionally run the LLM-based analysis:
+
+```bash
+uv run python scripts/llm_likes.py --limit 200 --dry-run
+uv run python scripts/llm_likes.py --limit 200
+```
+
+Run `--dry-run` first if you want to inspect the exact prompts before spending xAI credits.
+
+For a larger but still practical LLM run, use 500 likes:
+
+```bash
+uv run python scripts/llm_likes.py --limit 500 --chunk-size 75 --model grok-4.20-0309-non-reasoning
 ```
 
 ### Other likes export options
@@ -164,14 +186,47 @@ That means:
 - `output/likes_profile.md`: readable profile summary
 - `output/likes_persona.json`: richer persona summary
 - `output/likes_persona.md`: readable persona summary
+- `output/likes_llm_prompts.json`: prompt audit for the LLM pipeline
+- `output/likes_llm_analysis.json`: LLM cluster and synthesis output
+- `output/likes_llm_analysis.md`: readable LLM analysis output
 
-### Most common command
+### Deterministic analysis command
 
 ```bash
 uv run python scripts/x_likes.py --auth-mode oauth1 --recent 200 --max-rate-limit-sleep 60
 uv run python scripts/profile_likes.py
 uv run python scripts/persona_likes.py
 ```
+
+### LLM analysis command
+
+```bash
+uv run python scripts/x_likes.py --auth-mode oauth1 --recent 200 --max-rate-limit-sleep 60
+uv run python scripts/llm_likes.py --limit 200 --dry-run
+uv run python scripts/llm_likes.py --limit 200
+```
+
+Recommended scale-up path:
+
+```bash
+uv run python scripts/llm_likes.py --limit 20 --model grok-4.20-0309-non-reasoning
+uv run python scripts/llm_likes.py --limit 100 --chunk-size 50 --model grok-4.20-0309-non-reasoning
+uv run python scripts/llm_likes.py --limit 500 --chunk-size 75 --model grok-4.20-0309-non-reasoning
+```
+
+The LLM script uses a two-stage prompt workflow:
+
+- Stage 1 clusters chunks of liked posts by inferred themes.
+- Stage 2 merges those clusters into a candid profile with dimensions, political/social signals, professional interests, personal tastes, risks, and caveats.
+
+Useful controls:
+
+- `--limit 200`: number of exported likes to analyze.
+- `--chunk-size 60`: number of likes per clustering prompt.
+- `--model grok-4`: xAI model id to use.
+- `--model grok-4.20-0309-non-reasoning`: tested model for faster clustering/synthesis runs.
+- `--dry-run`: write prompts and compact input without calling the API.
+- `--sleep-between-calls 1`: optional delay between LLM calls.
 
 ## Key Files
 
@@ -185,6 +240,7 @@ uv run python scripts/persona_likes.py
 - `scripts/extract_dr_sites.py`: extracts website / DR pairs from bookmarks, with optional OCR on attached images
 - `scripts/profile_likes.py`: builds a structured summary from likes, including interests, authors, domains, keywords, hashtags, and languages
 - `scripts/persona_likes.py`: derives higher-level dimensions from the likes profile, such as technical tilt, business tilt, builder signal, curator signal, novelty seeking, practicality, creator signal, and operator signal
+- `scripts/llm_likes.py`: runs the optional Grok / xAI prompt pipeline that clusters likes first, then synthesizes a broader profile
 
 ### Project files
 
@@ -209,3 +265,5 @@ uv run python scripts/persona_likes.py
 - Likes docs: https://docs.x.com/x-api/posts/likes/introduction
 - Bookmarks docs: https://docs.x.com/x-api/posts/bookmarks/introduction
 - Get bookmarks reference: https://docs.x.com/x-api/users/get-bookmarks
+- xAI REST API reference: https://docs.x.ai/developers/rest-api-reference
+- xAI chat completions docs: https://docs.x.ai/developers/model-capabilities/legacy/chat-completions
