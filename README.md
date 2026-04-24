@@ -1,242 +1,211 @@
-# X / Twitter Personal Export Notes
+# X / Twitter Personal Export Tools
 
 Last updated: 2026-04-24
 
-## What I verified
+This repo has two main use cases:
 
-- X's current developer docs now describe a `pay-per-use` model rather than only the older flat monthly tiers.
-- The docs explicitly call out `Owned Reads` for your own data.
-- X says requests for your own `posts, bookmarks, followers, likes, and more` are priced at `$0.001 per resource`.
-- For a one-time personal export, the built-in account archive is still the cheapest first step.
-- X also exposes bookmark lookup and liked-post lookup through the API.
+1. Export bookmarks and extract website + DR data from them
+2. Export likes and derive a profile/persona from them
 
-## Practical conclusion
+## Setup
 
-Use both paths:
-
-1. Request the account archive for a broad personal backup.
-2. Use the API for a cleaner programmable pull of bookmarks now that credits are available.
-
-## Current workflow status
-
-- Archive request: submitted
-- API credits: topped up
-- Next step: use a script to pull bookmarks via the X API
-
-## Relevant X endpoints
-
-- Bookmarks: `GET /2/users/:id/bookmarks`
-- Liked posts: `GET /2/users/:id/liked_tweets`
-- Current-user lookup: `GET /2/users/me`
-
-## Auth notes
-
-- The app-only `Bearer Token` is not the right credential for private bookmark export.
-- Bookmark export needs user-context authentication.
-- X's current docs say OAuth 2.0 is the required path for X API v2 user-context endpoints.
-- The script can read either OAuth 2.0 credentials or OAuth 1.0a credentials, but for bookmark export you should plan to use OAuth 2.0 on the app shown in the Developer Console.
-
-### OAuth 2.0 option
-
-Use this if you configure `User authentication settings` in the X console.
-
-- Recommended scopes:
-  - `bookmark.read`
-  - `tweet.read`
-  - `users.read` if you want the script to resolve your user id automatically through `/2/users/me`
-
-If your token does not include `users.read`, pass your numeric user id to the script with `--user-id`.
-
-### OAuth 1.0a option
-
-Use this if you want to work with the keys already shown in the console:
-
-- `Consumer Key`
-- `Consumer Secret`
-- `Access Token`
-- `Access Token Secret`
-
-These are user-context credentials for your own account and can be used for personal automation, but X may still reject them for v2 user-context endpoints such as bookmarks. If that happens, switch to OAuth 2.0 on the same app.
-
-## Files in this repo
-
-- `scripts/x_bookmarks.py`: pulls bookmarked posts through the X API and writes JSON + CSV
-- `scripts/x_likes.py`: pulls liked posts through the X API and writes JSON + CSV
-- `scripts/profile_likes.py`: builds a non-sensitive interest profile from exported likes
-- `scripts/persona_likes.py`: derives a richer non-sensitive persona from likes and likes profile
-- `scripts/extract_dr_sites.py`: extracts website/domain-rating pairs from the bookmark export
-- `pyproject.toml`: uv project metadata for the OCR-enabled extractor
-- `.gitignore`: keeps tokens and exports out of git
-
-## Usage
-
-Typical future workflow:
-
-1. Refresh bookmarks from X into `output/bookmarks.json`
-2. Run the extractor against that bookmark export
-
-Install project dependencies with uv:
+### 1. Install dependencies
 
 ```bash
 UV_CACHE_DIR=/tmp/uv-cache uv sync
 ```
 
-Option 1: OAuth 2.0 user token
+### 2. Configure credentials
+
+Create a `.env` file in the repo root.
+
+Supported auth options:
+
+- OAuth 2.0 user token
+- OAuth 1.0a user-context keys
+
+Typical `.env` values:
 
 ```bash
-export X_USER_ACCESS_TOKEN='...'
-uv run python scripts/x_bookmarks.py
+X_USER_ACCESS_TOKEN=...
+REFRESH=...
+CLIENT_ID=...
+CLIENT_SECRET=...
+
+X_API_KEY=...
+X_API_SECRET=...
+X_ACCESS_TOKEN=...
+X_ACCESS_TOKEN_SECRET=...
 ```
 
-Option 2: OAuth 1.0a keys from the console
+Notes:
+
+- Bookmarks worked best here with OAuth 2.0.
+- Likes currently work reliably with OAuth 1.0a on this app.
+- The app-only bearer token is not used for these private exports.
+
+### 3. Know the X API limits
+
+- X charges owned reads for your own data.
+- `liked_tweets` can hit rate limits, so the scripts support `--max-rate-limit-sleep`.
+- If you do not want to wait through a long reset window, set a small limit like `--max-rate-limit-sleep 60`.
+
+## Use Case 1: Bookmarks -> Website / DR Extraction
+
+### What this workflow does
+
+1. Download your bookmarks from X
+2. Extract website and DR pairs from tweet text
+3. Optionally OCR attached images to catch harder cases
+
+### Required command sequence
+
+Export bookmarks:
 
 ```bash
-export X_API_KEY='...'
-export X_API_SECRET='...'
-export X_ACCESS_TOKEN='...'
-export X_ACCESS_TOKEN_SECRET='...'
-uv run python scripts/x_bookmarks.py --auth-mode oauth1
+uv run python scripts/x_bookmarks.py --auth-mode oauth2
 ```
 
-If you omit `--auth-mode`, the script auto-detects credentials. It prefers OAuth 2.0 when `X_USER_ACCESS_TOKEN` is present, otherwise it uses OAuth 1.0a if all four OAuth 1.0a variables are set.
-
-You can also pass your numeric user id explicitly:
-
-```bash
-uv run python scripts/x_bookmarks.py --user-id 123456789
-```
-
-Outputs are written to `output/bookmarks.json` and `output/bookmarks.csv`.
-
-Then extract website + DR pairs from the bookmark export:
+Extract website + DR pairs from bookmark text:
 
 ```bash
 uv run python scripts/extract_dr_sites.py
 ```
 
-Or use OCR for harder image-based cases:
+Use OCR for attached images too:
 
 ```bash
 uv run python scripts/extract_dr_sites.py --ocr-images
 ```
 
-This writes:
+### Output files
 
+- `output/bookmarks.json`: raw bookmark export
+- `output/bookmarks.csv`: flat bookmark table
 - `output/bookmark_dr_mentions.csv`: every extracted site/DR mention with source tweet metadata
-- `output/bookmark_dr_sites.csv`: deduplicated site summary with highest DR seen
-- `output/bookmark_dr_sites.json`: JSON summary
+- `output/bookmark_dr_sites.csv`: deduplicated site summary
+- `output/bookmark_dr_sites.json`: JSON summary of extracted sites
 
-Complete example:
+### Most common command
 
 ```bash
-UV_CACHE_DIR=/tmp/uv-cache uv sync
 uv run python scripts/x_bookmarks.py --auth-mode oauth2
 uv run python scripts/extract_dr_sites.py --ocr-images
 ```
 
-## Likes Workflow
+## Use Case 2: Likes -> Profile / Persona
 
-Refresh liked posts:
+### What this workflow does
 
-```bash
-uv run python scripts/x_likes.py --auth-mode oauth2
-```
+1. Download your recent liked posts
+2. Build a structured profile from them
+3. Build a richer persona layer from that profile
 
-Download the most recent 200 liked posts for testing:
+### Recommended starting command
 
-```bash
-uv run python scripts/x_likes.py --auth-mode oauth1 --recent 200
-```
-
-If OAuth 2.0 access tokens expire or your refresh flow is not configured correctly, you can use the working OAuth 1.0a path instead:
+Start with the most recent 200 likes:
 
 ```bash
-uv run python scripts/x_likes.py --auth-mode oauth1
+uv run python scripts/x_likes.py --auth-mode oauth1 --recent 200 --max-rate-limit-sleep 60
 ```
 
-Filter liked posts to the last 3 calendar months:
+Then build the profile:
 
 ```bash
-uv run python scripts/x_likes.py --auth-mode oauth2 --months 3
+uv run python scripts/profile_likes.py
 ```
 
-If you do not want the script to wait through a long X rate-limit window, cap the allowed sleep and stop early instead:
+Then build the persona:
 
 ```bash
-uv run python scripts/x_likes.py --auth-mode oauth1 --months 3 --max-rate-limit-sleep 60
+uv run python scripts/persona_likes.py
 ```
 
-Or filter by an explicit cutoff date:
+### Other likes export options
+
+Export a different number of recent likes:
 
 ```bash
-uv run python scripts/x_likes.py --auth-mode oauth2 --since 2026-01-01
+uv run python scripts/x_likes.py --auth-mode oauth1 --recent 500 --max-rate-limit-sleep 60
 ```
 
-Important limitation:
+Filter by post creation date:
 
-- X's liked-post lookup returns the liked posts themselves, but not when you clicked like.
-- The `--months` and `--since` filters therefore use the post's `created_at`, not the timestamp when you liked it.
-- If an export stops early because credits are depleted, `output/likes.json` will include `partial`, `stop_reason`, and `next_pagination_token`. You can top up credits and resume with:
+```bash
+uv run python scripts/x_likes.py --auth-mode oauth1 --since 2026-01-01
+```
+
+Filter by the last N calendar months:
+
+```bash
+uv run python scripts/x_likes.py --auth-mode oauth1 --months 3
+```
+
+Resume a partial export:
 
 ```bash
 uv run python scripts/x_likes.py --auth-mode oauth1 --start-token <next_pagination_token>
 ```
 
-Build a structured profile from the likes export:
+### Important limitation
 
-```bash
-uv run python scripts/profile_likes.py
-```
+X does not return when you clicked like. It returns the liked posts themselves.
 
-Derive a richer persona from the profile and raw likes:
+That means:
 
-```bash
-uv run python scripts/persona_likes.py
-```
+- `--recent` means the most recent liked posts returned by the API
+- `--since` and `--months` use the post's `created_at`, not the timestamp when you liked it
 
-This writes:
+### Output files
 
 - `output/likes.json`: raw likes export
-- `output/likes.csv`: tabular likes export
+- `output/likes.csv`: flat likes table
 - `output/likes_profile.json`: structured profile summary
-- `output/likes_profile.md`: readable markdown summary
-- `output/likes_persona.json`: richer structured persona
+- `output/likes_profile.md`: readable profile summary
+- `output/likes_persona.json`: richer persona summary
 - `output/likes_persona.md`: readable persona summary
 
-Notes on the profile and persona layers:
-
-- `profile_likes.py` extracts broad interest buckets, top authors, linked domains, recurring keywords, hashtags, and languages.
-- `persona_likes.py` prioritizes the strongest interests rather than listing every detected category.
-- `persona_likes.py` computes weighted dimensions such as `technical_tilt`, `business_tilt`, `builder_signal`, `curator_signal`, `novelty_seeking`, `practicality`, `creator_signal`, and `operator_signal`.
-- The dimension scores are weighted, normalized scores rather than binary labels.
-
-Typical future likes workflow:
-
-1. Export liked posts
-2. Build the structured profile
-3. Build the richer persona layer
+### Most common command
 
 ```bash
-UV_CACHE_DIR=/tmp/uv-cache uv sync
 uv run python scripts/x_likes.py --auth-mode oauth1 --recent 200 --max-rate-limit-sleep 60
 uv run python scripts/profile_likes.py
 uv run python scripts/persona_likes.py
 ```
 
-Recommended starting point:
+## Key Files
 
-- Use `--recent 200` for testing before attempting a larger export.
-- Use `--max-rate-limit-sleep 60` if you prefer the script to stop instead of waiting through a long X rate-limit window.
-- If the run stops early, resume with `--start-token <next_pagination_token>` from `output/likes.json`.
+### Exporters
 
-The OCR mode downloads attached photos into `output/media_cache/` and caches OCR results in `output/ocr_cache/`.
+- `scripts/x_bookmarks.py`: exports bookmarks from X into JSON and CSV
+- `scripts/x_likes.py`: exports likes from X into JSON and CSV, supports `--recent`, `--since`, `--months`, and resume with `--start-token`
 
-## Official sources
+### Analysis
+
+- `scripts/extract_dr_sites.py`: extracts website / DR pairs from bookmarks, with optional OCR on attached images
+- `scripts/profile_likes.py`: builds a structured summary from likes, including interests, authors, domains, keywords, hashtags, and languages
+- `scripts/persona_likes.py`: derives higher-level dimensions from the likes profile, such as technical tilt, business tilt, builder signal, curator signal, novelty seeking, practicality, creator signal, and operator signal
+
+### Project files
+
+- `pyproject.toml`: uv project metadata
+- `uv.lock`: locked dependency set
+- `.gitignore`: excludes local secrets, outputs, caches, and virtualenv files
+
+## Operational Notes
+
+- `output/` is ignored by git and is intended for generated exports only.
+- `.env` is ignored by git and should hold your local credentials.
+- `.venv/` is ignored by git and managed by `uv sync`.
+- If X asks the script to sleep for a long time, that usually comes from the API's reset header. Use `--max-rate-limit-sleep` if you prefer to stop and resume later.
+
+## Official Sources
 
 - X archive help: https://help.x.com/managing-your-account/how-to-download-your-twitter-archive
 - X data access help: https://help.x.com/en/managing-your-account/accessing-your-twitter-data
 - X developer overview: https://docs.x.com/
 - X API pricing: https://docs.x.com/x-api/getting-started/pricing
+- X rate limits: https://docs.x.com/x-api/fundamentals/rate-limits
 - Likes docs: https://docs.x.com/x-api/posts/likes/introduction
 - Bookmarks docs: https://docs.x.com/x-api/posts/bookmarks/introduction
 - Get bookmarks reference: https://docs.x.com/x-api/users/get-bookmarks
