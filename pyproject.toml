@@ -1,0 +1,9 @@
+[project]
+name = "twitter-bookmark-tools"
+version = "0.1.0"
+description = "Utilities for exporting X bookmarks and extracting backlink data."
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=12.2.0",
+    "rapidocr-onnxruntime>=1.4.4",
+]
